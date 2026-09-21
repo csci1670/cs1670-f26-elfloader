@@ -217,53 +217,6 @@ void print_elf_prog_header(const struct elf_prog_header* ephdr) {
          ephdr->p_offset + ephdr->p_filesz, ephdr->p_filesz);
 }
 
-// Apply relocations present in the .dynamic section. Each relocation
-// refers to an address of a global variable or function in the
-// program.  For each address, we add the process' base address
-// (pa_start), so it points to the correct address after loading
-void apply_relocations(void* pa_start, struct elf_header* ehdr) {
-  for (int i = 0, offset = ehdr->e_phoff; i < ehdr->e_phnum;
-       ++i, offset += sizeof(struct elf_prog_header)) {
-    struct elf_prog_header* ph =
-        (struct elf_prog_header*)((char*)ehdr + offset);
-
-    if (ph->p_type != PT_DYNAMIC) {
-      continue;
-    }
-
-    // Walk the dynamic section to find the relocation table.
-    uint64 rela_vaddr = 0;
-    uint64 rela_size = 0;
-    for (struct elf_dyn* dyn = (struct elf_dyn*)((char*)pa_start + ph->p_vaddr);
-         dyn->d_tag != DT_NULL; dyn++) {
-      if (dyn->d_tag == DT_RELA) {
-        rela_vaddr = dyn->d_val;
-      } else if (dyn->d_tag == DT_RELASZ) {
-        rela_size = dyn->d_val;
-      }
-    }
-
-    if (rela_vaddr == 0 || rela_size == 0) break;
-
-    struct elf_rela* rela = (struct elf_rela*)((char*)pa_start + rela_vaddr);
-    int nrela = rela_size / sizeof(struct elf_rela);
-
-    for (int r = 0; r < nrela; r++) {
-      uint32 type = ELF_R_TYPE(rela[r].r_info);
-      if (type != R_AARCH64_RELATIVE) {
-        panic("Unsupported relocation type: %d", type);
-      }
-
-      // Modify the address given by this relocation
-      uint64* patch = (uint64*)((char*)pa_start + rela[r].r_offset);
-      *patch = (uint64)pa_start + rela[r].r_addend;
-    }
-
-    return;  // Stop processing after .dynamic section is found (there is only
-             // one)
-  }
-}
-
 void* load_elf(struct elf_header* ehdr, void* pa_start) {
   // Parse ELF header
   if (ehdr->e_ident[EI_MAG0] != ELFMAG0 || ehdr->e_ident[EI_MAG1] != ELFMAG1 ||
@@ -293,9 +246,7 @@ void* load_elf(struct elf_header* ehdr, void* pa_start) {
     ph = (struct elf_prog_header*)((char*)ehdr + offset);
 
     // Only load loadable segments
-    if (ph->p_type != PT_LOAD) {
-      continue;
-    }
+    if (ph->p_type != PT_LOAD) continue;
 
     // Sanity checks
     if (ph->p_memsz < ph->p_filesz)
@@ -306,27 +257,14 @@ void* load_elf(struct elf_header* ehdr, void* pa_start) {
     found = true;
 
     void* src = (char*)ehdr + ph->p_offset;
-    void* dest = pa_start + ph->p_vaddr;
-
-    memmove(dest, src, ph->p_filesz);
-
-    // Zero the BSS region, which is for data expected to be initialized to zero
-    // This is the portion of the segment that exists in memory
-    // (p_memsz) but not in the file (p_filesz).
-    if (ph->p_memsz > ph->p_filesz) {
-      memset((char*)dest + ph->p_filesz, 0, ph->p_memsz - ph->p_filesz);
-    }
+    void* dest =
+        pa_start + ph->p_vaddr;  // vaddr is relative to 0 as compiled with -PIC
+    memmove(dest, src, ph->p_filesz);  // Copy the segment at the right PROC
   }
 
   if (!found) {
     panic("Could not find any PT_LOAD segment in ELF");
   }
-
-  // Apply any relocations present in the ELF file.
-  // Relocations are used to adjust any addresses of global variables or
-  // functions so that they reflect the correct addresses of where the program
-  // is loaded into memory.
-  apply_relocations(pa_start, ehdr);
 
   // return the entry point of the loaded ELF, adjusted by the physical address
   // at which the process starts.
