@@ -93,7 +93,38 @@ struct elf_prog_header {
   uint64 p_align;
 };
 
+// Dynamic section entry (found via PT_DYNAMIC program header)
+struct elf_dyn {
+  int64 d_tag;   // Entry type (DT_RELA, DT_RELASZ, etc.)
+  uint64 d_val;  // Integer or address value
+};
+
+// Dynamic section tags
+#define DT_NULL 0     // End of dynamic section
+#define DT_RELA 7     // Address of relocation table (with addends)
+#define DT_RELASZ 8   // Total size of the RELA relocation table (bytes)
+#define DT_RELAENT 9  // Size of each RELA relocation entry (bytes)
+
+// Relocation entry with addend (Elf64_Rela)
+struct elf_rela {
+  uint64 r_offset;  // Location to apply the relocation (vaddr)
+  uint64 r_info;    // Relocation type (low 32 bits) and symbol index (high 32)
+  int64 r_addend;   // Constant addend
+};
+
+// Extract the relocation type from r_info
+#define ELF_R_TYPE(info) ((uint32)((info) & 0xFFFFFFFF))
+
+// AArch64 relocation types
+#define R_AARCH64_RELATIVE 0x403  // Base-relative: *(offset) = base + addend
+
+// Helper functions to print the parsed ELF header and program headers (for
+// debugging)
 void print_elf_header(const struct elf_header*);
 void print_elf_prog_header(const struct elf_prog_header*);
+
+// Load an ELF executable (currently stored in memory at ehdr) into process
+// memory starting at the given physical address (pa_start).
+void* load_elf(struct elf_header* ehdr, void* pa_start);
 
 #endif  // __ELF_H
